@@ -190,6 +190,80 @@ func TestLoadNPMRegistryConfig_WithOverrides(t *testing.T) {
 	check(t, npmrcFiles, wantURLs)
 }
 
+func TestParseNPMRegistryInfo_SSRFValidation(t *testing.T) {
+	const defaultRegistry = "https://registry.npmjs.org/"
+	tests := []struct {
+		name         string
+		config       datasource.NpmrcConfig
+		wantRegistry string // expected default registry URL (empty scope)
+	}{
+		{
+			name:         "valid_https_registry_is_accepted",
+			config:       datasource.NpmrcConfig{"registry": "https://custom.registry.com/"},
+			wantRegistry: "https://custom.registry.com/",
+		},
+		{
+			name:         "valid_http_registry_is_accepted",
+			config:       datasource.NpmrcConfig{"registry": "http://custom.registry.com/"},
+			wantRegistry: "http://custom.registry.com/",
+		},
+		{
+			name:         "loopback_ipv4_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://127.0.0.1:4873/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "loopback_ipv6_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://[::1]:4873/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "localhost_hostname_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://localhost:4873/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "link_local_aws_imds_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://169.254.169.254/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "rfc1918_10_range_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://10.0.0.1/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "rfc1918_192_168_range_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://192.168.1.1/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "rfc1918_172_16_range_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "http://172.16.0.1/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "invalid_scheme_is_rejected",
+			config:       datasource.NpmrcConfig{"registry": "ftp://custom.registry.com/"},
+			wantRegistry: defaultRegistry,
+		},
+		{
+			name:         "scoped_private_ip_is_rejected",
+			config:       datasource.NpmrcConfig{"@myscope:registry": "http://10.0.0.1/"},
+			wantRegistry: defaultRegistry,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := datasource.ParseNPMRegistryInfo(tt.config)
+			gotRegistry := config.ScopeURLs[""]
+			if gotRegistry != tt.wantRegistry {
+				t.Errorf("default registry = %q, want %q", gotRegistry, tt.wantRegistry)
+			}
+		})
+	}
+}
+
 func TestNPMRegistryAuths(t *testing.T) {
 	b64enc := func(s string) string {
 		t.Helper()

@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -79,9 +80,13 @@ func ParseNPMRegistryInfo(npmrc NpmrcConfig) NPMRegistryConfig {
 		// and if VAR is unset, it will leave the string as "${VAR}"
 		switch {
 		case name == "registry": // registry=...
-			config.ScopeURLs[""] = value
+			if isValidRegistryURL(value) {
+				config.ScopeURLs[""] = value
+			}
 		case part2 == "registry": // @scope:registry=...
-			config.ScopeURLs[part1] = value
+			if isValidRegistryURL(value) {
+				config.ScopeURLs[part1] = value
+			}
 		case part2 == "_authToken": // //uri:_authToken=...
 			getOrInitAuth(part1).BearerToken = value
 		case part2 == "_auth": // //uri:_auth=...
@@ -101,6 +106,32 @@ func ParseNPMRegistryInfo(npmrc NpmrcConfig) NPMRegistryConfig {
 	}
 
 	return config
+}
+
+// isValidRegistryURL returns true if the URL is safe to use as an npm registry.
+// It rejects URLs with private, loopback, or link-local hosts to prevent SSRF attacks.
+func isValidRegistryURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	return !isPrivateHost(u.Hostname())
+}
+
+// isPrivateHost returns true if the hostname is "localhost" or an IP address in a
+// private, loopback, or link-local range.
+func isPrivateHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
 // MakeRequest makes the http request to the corresponding npm registry api (with auth).
